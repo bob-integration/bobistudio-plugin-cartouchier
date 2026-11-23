@@ -67,7 +67,7 @@ def _int(v, lo, hi, default):
 
 
 N_PLAYERS = _int(CONFIG.get("players"), 1, 8, 2)
-RT_PRIORITY = _int(CONFIG.get("rt_priority"), 0, 20, 10)   # SCHED_FIFO of the audio thread, 0 = normal
+RT_PRIORITY = _int(CONFIG.get("rt_priority"), 0, 99, 0)   # SCHED_FIFO of the audio thread, given by the orchestrator
 # Flow names: the SAME rule as `wiring.produces` in plugin.json ("{{hostname}}_player_{{i1}}").
 FLOWS = ["%s_player_%d" % (HOSTNAME, i + 1) for i in range(N_PLAYERS)]
 MEDIA_ROOT = CONFIG.get("media_root") or "/mnt/media"
@@ -207,18 +207,23 @@ def state_view():
 def _apply_rt():
     """SCHED_FIFO for the CALLING thread (Linux: pid 0 = this thread). The container shares its core with
     unpinned processes: under CFS the audio thread waited up to 6 ms to run (measured 2026-10-19, still
-    331-sample spikes with the GIL at 0.5 ms and no request in flight). Needs SYS_NICE (manifest
-    resources.cap_add); a refusal is published in metrics["rt"], never fatal."""
+    331-sample spikes with the GIL at 0.5 ms and no request in flight). Since 0.1.15 the priority comes
+    from the orchestrator (role `resources.realtime: audio`, which grants SYS_NICE and passes the grid's
+    number in CONFIG) and bobimxl applies it; a refusal is published in metrics["rt"] and in the standard
+    `rt_priority` / `rt_priority_error` of :8080, never fatal."""
+    import bobimxl
     rt = {{"requested": RT_PRIORITY, "ok": False, "error": None}}
-    if RT_PRIORITY:
-        try:
-            os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(RT_PRIORITY))
-            rt["ok"] = True
-        except OSError as e:
-            rt["error"] = "rt_not_permitted" if e.errno == 1 else "rt_failed"
-            log("audio thread: real-time scheduling refused (%s)" % e, "warning")
+    if not hasattr(bobimxl, "rt_promote"):
+        st = dict(rt_priority=0, rt_priority_error="orchestrator too old: no bobimxl.rt_promote")
+        rt["error"] = "rt_failed" if RT_PRIORITY else None
+    else:
+        rt["ok"] = bobimxl.rt_promote(RT_PRIORITY) > 0
+        st = bobimxl.rt_state()
+        if RT_PRIORITY and not rt["ok"]:
+            rt["error"] = "rt_not_permitted" if "Errno 1]" in st["rt_priority_error"] else "rt_failed"
     with metrics_lock:
         metrics["rt"] = rt
+        metrics.update(st)
 
 
 def audio_thread():
