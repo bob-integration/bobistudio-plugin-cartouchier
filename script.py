@@ -95,6 +95,11 @@ metrics = {{
     "write_late_max_ms": 0.0, "rt": None,
 }}
 metrics_lock = threading.Lock()
+# DEADLINE WITNESS (P1, 2026-11-23): the common block read by the orchestrator. One cycle = one audio
+# block, due at the TAI time of its END — the same instant the code's own `late` and
+# `write_late_max_ms` measure against; blocks jumped over at a re-anchor (`late_blocks`) are missed too.
+_DW = (bobimxl.DeadlineWitness(float(BLOCK) / SR)
+       if bobimxl is not None and hasattr(bobimxl, "DeadlineWitness") else None)
 
 library = M.Library(MEDIA_ROOT, cache_dir=CONFIG.get("cache_dir") or None,
                     max_cache_mb=_int(CONFIG.get("cache_max_mb"), 256, 65536, 4096),
@@ -253,6 +258,8 @@ def audio_thread():
                 with metrics_lock:
                     metrics["reanchors"] += 1
                     metrics["late_blocks"] += max(0, late // BLOCK)
+                if _DW is not None:
+                    _DW.skipped(max(0, late // BLOCK))
                 log("audio thread: %+d samples off the TAI grid — re-anchored" % late, "warning")
                 next_idx = now_idx - BLOCK
                 late = 0
@@ -264,6 +271,8 @@ def audio_thread():
                 listen_hub.push(blocks, engine.pfl_out)               # browsers only; no client = no cost
                 for w, b in zip(writers, blocks):
                     w.write(b, index=next_idx)
+                if _DW is not None:
+                    _DW.done((next_idx + BLOCK) * 1_000_000_000 // SR)   # block end, TAI
                 next_idx += BLOCK
                 count += 1
                 if next_idx + BLOCK <= now_idx + LEAD:
@@ -345,6 +354,8 @@ class Metrics(BaseHTTPRequestHandler):
     def do_GET(self):
         with metrics_lock:
             m = dict(metrics)
+        if _DW is not None:
+            m["deadline"] = _DW.report()       # cf. DEADLINE WITNESS
         m["players_state"] = [p.state for p in engine.players]
         _reply(self, 200, m)
 

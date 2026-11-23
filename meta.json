@@ -1,7 +1,10 @@
 {
-  "version": "0.1.15",
+  "version": "0.1.16",
   "date": "2026-11-23",
   "changes": {
+    "Témoin d'échéance (0.1.16)": [
+      "Le fil audio publie le bloc commun `deadline` sur :8080 : un bloc est dû à l'instant TAI de son premier échantillon ; les blocs sautés lors d'un recalage comptent aussi. L'orchestrateur le relève : un cartouchier Dédié n'est garanti que s'il n'a manqué aucune échéance en 24 h."
+    ],
     "Priorité temps réel donnée par l'orchestrateur (0.1.15)": [
       "Le plugin déclare le rôle de son fil audio (« audio ») ; l'orchestrateur en déduit la priorité (10), accorde le droit nécessaire et affiche dans la fiche du conteneur la priorité effectivement obtenue. Le réglage caché rt_priority disparaît. Demande un orchestrateur qui porte ce mécanisme : sur un plus ancien, le fil audio reste en priorité normale et le dit sur :8080."
     ],
